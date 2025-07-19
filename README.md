@@ -31,7 +31,7 @@ A Model Context Protocol (MCP) server for integrating with Home Assistant. This 
 
 1. Clone this repository:
 ```bash
-git clone https://github.com/YOUR_USERNAME/homeassistant-mcp.git
+git clone https://github.com/cronus42/homeassistant-mcp.git
 cd homeassistant-mcp
 ```
 
