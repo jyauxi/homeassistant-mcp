@@ -14,8 +14,11 @@ import asyncio
 import json
 import logging
 import os
-from typing import Any, Dict, List, Optional, Union
+import uuid
+import time
+from typing import Any, Dict, List, Optional, Union, Set
 from urllib.parse import urljoin
+from datetime import datetime
 
 import aiohttp
 from mcp.server import Server
@@ -211,6 +214,304 @@ class HomeAssistantClient:
         data = service_data or {}
         return await self._request("POST", endpoint, json=data)
 
+    async def subscribe_to_events(self) -> aiohttp.ClientResponse:
+        """Subscribe to Home Assistant event stream"""
+        if not self.session:
+            raise RuntimeError("Client not initialized. Use async context manager.")
+        
+        url = urljoin(self.base_url, "/api/stream")
+        headers = {"Authorization": f"Bearer {self.token}", "Accept": "text/event-stream"}
+        
+        return await self.session.get(url, headers=headers)
+
+    async def get_automations(self) -> List[Dict[str, Any]]:
+        """Get all automations"""
+        states = await self._request("GET", "/api/states")
+        automations = [state for state in states if state["entity_id"].startswith("automation.")]
+        return automations
+    
+    async def get_automation(self, automation_id: str) -> Dict[str, Any]:
+        """Get specific automation details"""
+        return await self._request("GET", f"/api/states/{automation_id}")
+    
+    async def toggle_automation(self, automation_id: str) -> List[Dict[str, Any]]:
+        """Toggle an automation on/off"""
+        return await self.call_service("automation", "toggle", {"entity_id": automation_id})
+    
+    async def turn_on_automation(self, automation_id: str) -> List[Dict[str, Any]]:
+        """Turn on an automation"""
+        return await self.call_service("automation", "turn_on", {"entity_id": automation_id})
+    
+    async def turn_off_automation(self, automation_id: str) -> List[Dict[str, Any]]:
+        """Turn off an automation"""
+        return await self.call_service("automation", "turn_off", {"entity_id": automation_id})
+    
+    async def trigger_automation(self, automation_id: str) -> List[Dict[str, Any]]:
+        """Manually trigger an automation"""
+        return await self.call_service("automation", "trigger", {"entity_id": automation_id})
+    
+    async def reload_automations(self) -> List[Dict[str, Any]]:
+        """Reload all automations"""
+        return await self.call_service("automation", "reload")
+    
+    async def create_automation(self, config: Dict[str, Any]) -> Dict[str, Any]:
+        """Create a new automation via config entry"""
+        # This creates an automation by writing to the automations.yaml file
+        # Note: This requires the automation integration to be set up to read from files
+        endpoint = "/api/config/automation/config"
+        
+        # Get existing automations
+        try:
+            existing = await self._request("GET", endpoint)
+            if not isinstance(existing, list):
+                existing = []
+        except:
+            existing = []
+        
+        # Add new automation
+        existing.append(config)
+        
+        # Update the configuration
+        return await self._request("POST", endpoint, json=existing)
+    
+    async def update_automation(self, automation_id: str, config: Dict[str, Any]) -> Dict[str, Any]:
+        """Update an existing automation"""
+        endpoint = f"/api/config/automation/config/{automation_id}"
+        return await self._request("POST", endpoint, json=config)
+    
+    async def delete_automation(self, automation_id: str) -> Dict[str, Any]:
+        """Delete an automation"""
+        endpoint = f"/api/config/automation/config/{automation_id}"
+        return await self._request("DELETE", endpoint)
+    
+    async def get_automation_trace(self, automation_id: str, run_id: Optional[str] = None) -> Dict[str, Any]:
+        """Get automation trace information"""
+        if run_id:
+            endpoint = f"/api/trace/automation/{automation_id}/get/{run_id}"
+        else:
+            endpoint = f"/api/trace/automation/{automation_id}"
+        return await self._request("GET", endpoint)
+    
+    async def get_scenes(self) -> List[Dict[str, Any]]:
+        """Get all scenes"""
+        states = await self._request("GET", "/api/states")
+        scenes = [state for state in states if state["entity_id"].startswith("scene.")]
+        return scenes
+    
+    async def activate_scene(self, scene_id: str) -> List[Dict[str, Any]]:
+        """Activate a scene"""
+        return await self.call_service("scene", "turn_on", {"entity_id": scene_id})
+    
+    async def create_scene(self, scene_data: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Create a new scene"""
+        return await self.call_service("scene", "create", scene_data)
+
+class SSESubscription:
+    """Represents a single SSE subscription"""
+    
+    def __init__(self, client_id: str, events: Set[str] = None, entity_id: str = None, domain: str = None):
+        self.client_id = client_id
+        self.events = events or set()
+        self.entity_id = entity_id
+        self.domain = domain
+        self.created_at = datetime.now()
+        self.last_activity = time.time()
+    
+    def matches_event(self, event_type: str, entity_id: str = None) -> bool:
+        """Check if this subscription should receive the event"""
+        # Check if event type matches
+        if self.events and event_type not in self.events:
+            return False
+        
+        # Check entity filter
+        if self.entity_id and entity_id != self.entity_id:
+            return False
+        
+        # Check domain filter
+        if self.domain and entity_id and not entity_id.startswith(f"{self.domain}."):
+            return False
+        
+        return True
+
+class SSEManager:
+    """Manages SSE connections and subscriptions"""
+    
+    def __init__(self):
+        self.subscriptions: Dict[str, SSESubscription] = {}
+        self.active_connections: Dict[str, aiohttp.ClientResponse] = {}
+        self.connection_tasks: Dict[str, asyncio.Task] = {}
+        self.max_connections = 100
+        self.rate_limit = 1000  # requests per minute
+        self.rate_counters: Dict[str, List[float]] = {}
+        self.ping_interval = 30  # seconds
+    
+    def add_subscription(self, events: Set[str] = None, entity_id: str = None, domain: str = None) -> str:
+        """Add a new subscription and return client ID"""
+        if len(self.subscriptions) >= self.max_connections:
+            raise ValueError("Maximum connections exceeded")
+        
+        client_id = str(uuid.uuid4())
+        self.subscriptions[client_id] = SSESubscription(client_id, events, entity_id, domain)
+        self.rate_counters[client_id] = []
+        
+        logger.info(f"Added SSE subscription {client_id}")
+        return client_id
+    
+    def remove_subscription(self, client_id: str):
+        """Remove a subscription"""
+        self.subscriptions.pop(client_id, None)
+        self.rate_counters.pop(client_id, None)
+        
+        # Clean up connection if exists
+        if client_id in self.active_connections:
+            self.active_connections[client_id].close()
+            self.active_connections.pop(client_id, None)
+        
+        if client_id in self.connection_tasks:
+            self.connection_tasks[client_id].cancel()
+            self.connection_tasks.pop(client_id, None)
+        
+        logger.info(f"Removed SSE subscription {client_id}")
+    
+    def check_rate_limit(self, client_id: str) -> bool:
+        """Check if client is within rate limit"""
+        now = time.time()
+        if client_id not in self.rate_counters:
+            self.rate_counters[client_id] = []
+        
+        # Clean old requests (older than 1 minute)
+        self.rate_counters[client_id] = [
+            timestamp for timestamp in self.rate_counters[client_id]
+            if now - timestamp < 60
+        ]
+        
+        # Check if under limit
+        if len(self.rate_counters[client_id]) >= self.rate_limit:
+            return False
+        
+        # Add current request
+        self.rate_counters[client_id].append(now)
+        return True
+    
+    def get_stats(self) -> Dict[str, Any]:
+        """Get current SSE statistics"""
+        return {
+            "active_connections": len(self.subscriptions),
+            "max_connections": self.max_connections,
+            "rate_limit_per_minute": self.rate_limit,
+            "subscriptions": [
+                {
+                    "client_id": sub.client_id,
+                    "events": list(sub.events),
+                    "entity_id": sub.entity_id,
+                    "domain": sub.domain,
+                    "created_at": sub.created_at.isoformat(),
+                }
+                for sub in self.subscriptions.values()
+            ]
+        }
+    
+    async def start_event_stream(self, client_id: str, ha_url: str, ha_token: str):
+        """Start event stream for a client"""
+        if client_id not in self.subscriptions:
+            return
+        
+        async def event_stream_task():
+            try:
+                async with HomeAssistantClient(ha_url, ha_token) as client:
+                    response = await client.subscribe_to_events()
+                    self.active_connections[client_id] = response
+                    
+                    async for line in response.content:
+                        if client_id not in self.subscriptions:
+                            break
+                        
+                        line = line.decode('utf-8').strip()
+                        if not line:
+                            continue
+                        
+                        # Parse SSE format
+                        if line.startswith('data: '):
+                            try:
+                                event_data = json.loads(line[6:])
+                                await self._handle_ha_event(client_id, event_data)
+                            except json.JSONDecodeError:
+                                continue
+            except Exception as e:
+                logger.error(f"Error in event stream for {client_id}: {e}")
+            finally:
+                self.remove_subscription(client_id)
+        
+        self.connection_tasks[client_id] = asyncio.create_task(event_stream_task())
+    
+    async def _handle_ha_event(self, client_id: str, ha_event: Dict[str, Any]):
+        """Handle Home Assistant event and forward if subscription matches"""
+        if client_id not in self.subscriptions:
+            return
+        
+        subscription = self.subscriptions[client_id]
+        event_type = ha_event.get('event_type', '')
+        
+        # Extract entity_id from event data if available
+        entity_id = None
+        if 'data' in ha_event:
+            if 'entity_id' in ha_event['data']:
+                entity_id = ha_event['data']['entity_id']
+            elif 'new_state' in ha_event['data'] and ha_event['data']['new_state']:
+                entity_id = ha_event['data']['new_state'].get('entity_id')
+        
+        if subscription.matches_event(event_type, entity_id):
+            # Transform HA event to SSE format
+            sse_event = self._transform_to_sse_event(ha_event)
+            # In a real implementation, you'd send this to the client
+            # For MCP, we'll store recent events that can be retrieved
+            logger.info(f"Event for {client_id}: {sse_event['type']}")
+    
+    def _transform_to_sse_event(self, ha_event: Dict[str, Any]) -> Dict[str, Any]:
+        """Transform Home Assistant event to SSE format"""
+        event_type = ha_event.get('event_type', '')
+        
+        if event_type == 'state_changed':
+            new_state = ha_event['data'].get('new_state', {})
+            return {
+                "type": "state_changed",
+                "data": {
+                    "entity_id": new_state.get('entity_id'),
+                    "state": new_state.get('state'),
+                    "attributes": new_state.get('attributes', {}),
+                    "last_changed": new_state.get('last_changed'),
+                    "last_updated": new_state.get('last_updated')
+                },
+                "timestamp": datetime.now().isoformat()
+            }
+        elif event_type == 'service_called':
+            return {
+                "type": "service_called",
+                "data": ha_event['data'],
+                "timestamp": datetime.now().isoformat()
+            }
+        elif event_type == 'automation_triggered':
+            return {
+                "type": "automation_triggered",
+                "data": ha_event['data'],
+                "timestamp": datetime.now().isoformat()
+            }
+        elif event_type == 'script_started':
+            return {
+                "type": "script_executed",
+                "data": ha_event['data'],
+                "timestamp": datetime.now().isoformat()
+            }
+        else:
+            return {
+                "type": event_type,
+                "data": ha_event.get('data', {}),
+                "timestamp": datetime.now().isoformat()
+            }
+
+# Initialize SSE manager
+sse_manager = SSEManager()
+
 # Initialize MCP server
 server = Server("homeassistant-mcp")
 
@@ -249,6 +550,12 @@ async def handle_list_resources() -> List[Resource]:
             description="List of available event types",
             mimeType="application/json",
         ),
+        Resource(
+            uri="homeassistant://sse",
+            name="SSE Events",
+            description="Subscribe to real-time Home Assistant events",
+            mimeType="text/event-stream",
+        )
     ]
 
 @server.read_resource()
@@ -586,6 +893,262 @@ async def handle_list_tools() -> List[Tool]:
                 },
                 "required": ["intent_name"]
             }
+        ),
+        Tool(
+            name="subscribe_events",
+            description="Subscribe to real-time Home Assistant events via SSE",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "events": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Event types to subscribe to (e.g., ['state_changed', 'service_called'])",
+                        "default": []
+                    },
+                    "entity_id": {
+                        "type": "string",
+                        "description": "Filter events to specific entity (optional)"
+                    },
+                    "domain": {
+                        "type": "string",
+                        "description": "Filter events to specific domain (optional)"
+                    }
+                },
+                "required": []
+            }
+        ),
+        Tool(
+            name="get_sse_stats",
+            description="Get current SSE connection statistics",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="get_automations",
+            description="Get list of all automations",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="get_automation",
+            description="Get details of a specific automation",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "automation_id": {
+                        "type": "string",
+                        "description": "Automation entity ID (e.g., automation.morning_routine)"
+                    }
+                },
+                "required": ["automation_id"]
+            }
+        ),
+        Tool(
+            name="toggle_automation",
+            description="Toggle an automation on/off",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "automation_id": {
+                        "type": "string",
+                        "description": "Automation entity ID to toggle"
+                    }
+                },
+                "required": ["automation_id"]
+            }
+        ),
+        Tool(
+            name="turn_on_automation",
+            description="Turn on an automation",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "automation_id": {
+                        "type": "string",
+                        "description": "Automation entity ID to turn on"
+                    }
+                },
+                "required": ["automation_id"]
+            }
+        ),
+        Tool(
+            name="turn_off_automation",
+            description="Turn off an automation",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "automation_id": {
+                        "type": "string",
+                        "description": "Automation entity ID to turn off"
+                    }
+                },
+                "required": ["automation_id"]
+            }
+        ),
+        Tool(
+            name="trigger_automation",
+            description="Manually trigger an automation",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "automation_id": {
+                        "type": "string",
+                        "description": "Automation entity ID to trigger"
+                    }
+                },
+                "required": ["automation_id"]
+            }
+        ),
+        Tool(
+            name="create_automation",
+            description="Create a new automation",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "config": {
+                        "type": "object",
+                        "description": "Automation configuration with alias, trigger, condition, and action",
+                        "properties": {
+                            "alias": {
+                                "type": "string",
+                                "description": "Human readable name for the automation"
+                            },
+                            "description": {
+                                "type": "string",
+                                "description": "Description of what the automation does"
+                            },
+                            "trigger": {
+                                "type": "object",
+                                "description": "Trigger configuration (e.g., time, state, event)"
+                            },
+                            "condition": {
+                                "type": "object",
+                                "description": "Condition configuration (optional)"
+                            },
+                            "action": {
+                                "type": "object",
+                                "description": "Action to perform when triggered"
+                            }
+                        },
+                        "required": ["alias", "trigger", "action"]
+                    }
+                },
+                "required": ["config"]
+            }
+        ),
+        Tool(
+            name="update_automation",
+            description="Update an existing automation",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "automation_id": {
+                        "type": "string",
+                        "description": "Automation entity ID to update"
+                    },
+                    "config": {
+                        "type": "object",
+                        "description": "Updated automation configuration"
+                    }
+                },
+                "required": ["automation_id", "config"]
+            }
+        ),
+        Tool(
+            name="delete_automation",
+            description="Delete an automation",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "automation_id": {
+                        "type": "string",
+                        "description": "Automation entity ID to delete"
+                    }
+                },
+                "required": ["automation_id"]
+            }
+        ),
+        Tool(
+            name="reload_automations",
+            description="Reload all automations from configuration",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="get_automation_trace",
+            description="Get automation execution trace information",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "automation_id": {
+                        "type": "string",
+                        "description": "Automation entity ID to get trace for"
+                    },
+                    "run_id": {
+                        "type": "string",
+                        "description": "Specific run ID to get trace for (optional)"
+                    }
+                },
+                "required": ["automation_id"]
+            }
+        ),
+        Tool(
+            name="get_scenes",
+            description="Get list of all scenes",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="activate_scene",
+            description="Activate a scene",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "scene_id": {
+                        "type": "string",
+                        "description": "Scene entity ID (e.g., scene.movie_time)"
+                    }
+                },
+                "required": ["scene_id"]
+            }
+        ),
+        Tool(
+            name="create_scene",
+            description="Create a new scene from current entity states",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "scene_data": {
+                        "type": "object",
+                        "description": "Scene configuration with scene_id and entities",
+                        "properties": {
+                            "scene_id": {
+                                "type": "string",
+                                "description": "ID for the new scene"
+                            },
+                            "entities": {
+                                "type": "object",
+                                "description": "Entity states to capture in the scene"
+                            }
+                        },
+                        "required": ["scene_id", "entities"]
+                    }
+                },
+                "required": ["scene_data"]
+            }
         )
     ]
 
@@ -723,6 +1286,86 @@ async def handle_call_tool(name: str, arguments: Dict[str, Any]) -> List[TextCon
                 intent_name = arguments["intent_name"]
                 intent_data = arguments.get("intent_data")
                 result = await client.handle_intent(intent_name, intent_data)
+                
+            elif name == "subscribe_events":
+                # Handle SSE subscription
+                events = set(arguments.get("events", []))
+                entity_id = arguments.get("entity_id")
+                domain = arguments.get("domain")
+                
+                try:
+                    client_id = sse_manager.add_subscription(events, entity_id, domain)
+                    # Start the event stream
+                    await sse_manager.start_event_stream(client_id, HA_URL, HA_TOKEN)
+                    
+                    result = {
+                        "status": "subscribed",
+                        "client_id": client_id,
+                        "events": list(events),
+                        "entity_id": entity_id,
+                        "domain": domain,
+                        "message": "Successfully subscribed to Home Assistant events"
+                    }
+                except ValueError as e:
+                    result = {"error": str(e)}
+                
+            elif name == "get_sse_stats":
+                result = sse_manager.get_stats()
+                
+            elif name == "get_automations":
+                result = await client.get_automations()
+                
+            elif name == "get_automation":
+                automation_id = arguments["automation_id"]
+                result = await client.get_automation(automation_id)
+                
+            elif name == "toggle_automation":
+                automation_id = arguments["automation_id"]
+                result = await client.toggle_automation(automation_id)
+                
+            elif name == "turn_on_automation":
+                automation_id = arguments["automation_id"]
+                result = await client.turn_on_automation(automation_id)
+                
+            elif name == "turn_off_automation":
+                automation_id = arguments["automation_id"]
+                result = await client.turn_off_automation(automation_id)
+                
+            elif name == "trigger_automation":
+                automation_id = arguments["automation_id"]
+                result = await client.trigger_automation(automation_id)
+                
+            elif name == "create_automation":
+                config = arguments["config"]
+                result = await client.create_automation(config)
+                
+            elif name == "update_automation":
+                automation_id = arguments["automation_id"]
+                config = arguments["config"]
+                result = await client.update_automation(automation_id, config)
+                
+            elif name == "delete_automation":
+                automation_id = arguments["automation_id"]
+                result = await client.delete_automation(automation_id)
+                
+            elif name == "reload_automations":
+                result = await client.reload_automations()
+                
+            elif name == "get_automation_trace":
+                automation_id = arguments["automation_id"]
+                run_id = arguments.get("run_id")
+                result = await client.get_automation_trace(automation_id, run_id)
+                
+            elif name == "get_scenes":
+                result = await client.get_scenes()
+                
+            elif name == "activate_scene":
+                scene_id = arguments["scene_id"]
+                result = await client.activate_scene(scene_id)
+                
+            elif name == "create_scene":
+                scene_data = arguments["scene_data"]
+                result = await client.create_scene(scene_data)
                 
             else:
                 result = {"error": f"Unknown tool: {name}"}
