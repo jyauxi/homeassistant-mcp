@@ -305,6 +305,199 @@ class HomeAssistantClient:
     async def create_scene(self, scene_data: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Create a new scene"""
         return await self.call_service("scene", "create", scene_data)
+    
+    # Area Management
+    async def get_areas(self) -> List[Dict[str, Any]]:
+        """Get all areas/zones"""
+        return await self._request("GET", "/api/config/area_registry")
+    
+    async def create_area(self, name: str, aliases: Optional[List[str]] = None) -> Dict[str, Any]:
+        """Create a new area"""
+        data = {"name": name}
+        if aliases:
+            data["aliases"] = aliases
+        return await self._request("POST", "/api/config/area_registry", json=data)
+    
+    async def update_area(self, area_id: str, name: str, aliases: Optional[List[str]] = None) -> Dict[str, Any]:
+        """Update an existing area"""
+        data = {"name": name}
+        if aliases:
+            data["aliases"] = aliases
+        return await self._request("POST", f"/api/config/area_registry/{area_id}", json=data)
+    
+    async def delete_area(self, area_id: str) -> Dict[str, Any]:
+        """Delete an area"""
+        return await self._request("DELETE", f"/api/config/area_registry/{area_id}")
+    
+    # Device Management
+    async def get_devices(self) -> List[Dict[str, Any]]:
+        """Get all devices"""
+        return await self._request("GET", "/api/config/device_registry")
+    
+    async def get_device(self, device_id: str) -> Dict[str, Any]:
+        """Get specific device information"""
+        devices = await self.get_devices()
+        for device in devices:
+            if device.get("id") == device_id:
+                return device
+        raise ValueError(f"Device {device_id} not found")
+    
+    async def update_device(self, device_id: str, name: Optional[str] = None, area_id: Optional[str] = None, 
+                           disabled_by: Optional[str] = None) -> Dict[str, Any]:
+        """Update device configuration"""
+        data = {}
+        if name is not None:
+            data["name_by_user"] = name
+        if area_id is not None:
+            data["area_id"] = area_id
+        if disabled_by is not None:
+            data["disabled_by"] = disabled_by
+        return await self._request("POST", f"/api/config/device_registry/{device_id}", json=data)
+    
+    async def get_entities_by_area(self, area_id: str) -> List[Dict[str, Any]]:
+        """Get all entities in a specific area"""
+        entity_registry = await self._request("GET", "/api/config/entity_registry")
+        device_registry = await self.get_devices()
+        
+        # Get devices in the area
+        area_devices = [d["id"] for d in device_registry if d.get("area_id") == area_id]
+        
+        # Get entities from those devices or directly assigned to area
+        area_entities = []
+        for entity in entity_registry:
+            if (entity.get("area_id") == area_id or 
+                entity.get("device_id") in area_devices):
+                area_entities.append(entity)
+        
+        return area_entities
+    
+    # System Management
+    async def restart_homeassistant(self) -> Dict[str, Any]:
+        """Restart Home Assistant"""
+        return await self.call_service("homeassistant", "restart")
+    
+    async def stop_homeassistant(self) -> Dict[str, Any]:
+        """Stop Home Assistant"""
+        return await self.call_service("homeassistant", "stop")
+    
+    async def check_config_valid(self) -> Dict[str, Any]:
+        """Check if configuration is valid"""
+        return await self._request("POST", "/api/config/core/check_config")
+    
+    async def get_system_health(self) -> Dict[str, Any]:
+        """Get system health information"""
+        try:
+            return await self._request("GET", "/api/system_health/info")
+        except:
+            # Fallback if system_health is not available
+            return {"status": "System health API not available"}
+    
+    async def get_supervisor_info(self) -> Dict[str, Any]:
+        """Get supervisor information (if available)"""
+        try:
+            return await self._request("GET", "/api/hassio/supervisor/info")
+        except:
+            return {"error": "Supervisor not available (not running Home Assistant OS/Supervised)"}
+    
+    async def get_system_info(self) -> Dict[str, Any]:
+        """Get system information"""
+        try:
+            return await self._request("GET", "/api/hassio/host/info")
+        except:
+            # Return basic config info if supervisor not available
+            config = await self.get_config()
+            return {
+                "host_info": "Not available (not running Home Assistant OS)",
+                "version": config.get("version"),
+                "installation_type": config.get("installation_type", "unknown")
+            }
+    
+    # Integration Management  
+    async def get_integrations(self) -> List[Dict[str, Any]]:
+        """Get all configured integrations"""
+        return await self._request("GET", "/api/config/config_entries")
+    
+    async def reload_integration(self, integration_domain: str) -> Dict[str, Any]:
+        """Reload a specific integration"""
+        return await self.call_service(integration_domain, "reload")
+    
+    async def delete_integration(self, config_entry_id: str) -> Dict[str, Any]:
+        """Delete/remove an integration"""
+        return await self._request("DELETE", f"/api/config/config_entries/{config_entry_id}")
+    
+    async def disable_integration(self, config_entry_id: str) -> Dict[str, Any]:
+        """Disable an integration"""
+        return await self._request("POST", f"/api/config/config_entries/{config_entry_id}/disable")
+    
+    async def enable_integration(self, config_entry_id: str) -> Dict[str, Any]:
+        """Enable an integration"""
+        return await self._request("POST", f"/api/config/config_entries/{config_entry_id}/enable")
+    
+    async def get_integration_info(self, config_entry_id: str) -> Dict[str, Any]:
+        """Get information about a specific integration"""
+        integrations = await self.get_integrations()
+        for integration in integrations:
+            if integration.get("entry_id") == config_entry_id:
+                return integration
+        raise ValueError(f"Integration {config_entry_id} not found")
+    
+    # Notification Services
+    async def send_notification(self, message: str, title: Optional[str] = None, 
+                               target: Optional[str] = None, data: Optional[Dict] = None) -> List[Dict[str, Any]]:
+        """Send a persistent notification"""
+        service_data = {"message": message}
+        if title:
+            service_data["title"] = title
+        if data:
+            service_data.update(data)
+        
+        # Use notify service if target specified, otherwise persistent notification
+        if target:
+            return await self.call_service("notify", target, service_data)
+        else:
+            return await self.call_service("persistent_notification", "create", service_data)
+    
+    async def get_notification_services(self) -> List[str]:
+        """Get available notification services"""
+        services = await self.get_services()
+        notify_services = []
+        
+        for domain, domain_services in services.items():
+            if domain == "notify":
+                notify_services.extend(domain_services.keys())
+        
+        return notify_services
+    
+    async def dismiss_notification(self, notification_id: str) -> List[Dict[str, Any]]:
+        """Dismiss a persistent notification"""
+        return await self.call_service("persistent_notification", "dismiss", 
+                                     {"notification_id": notification_id})
+    
+    # Entity Registry Management
+    async def get_entity_registry(self) -> List[Dict[str, Any]]:
+        """Get entity registry information"""
+        return await self._request("GET", "/api/config/entity_registry")
+    
+    async def update_entity_registry(self, entity_id: str, name: Optional[str] = None, 
+                                   disabled_by: Optional[str] = None, area_id: Optional[str] = None) -> Dict[str, Any]:
+        """Update entity registry entry"""
+        data = {}
+        if name is not None:
+            data["name"] = name
+        if disabled_by is not None:
+            data["disabled_by"] = disabled_by
+        if area_id is not None:
+            data["area_id"] = area_id
+        
+        return await self._request("POST", f"/api/config/entity_registry/{entity_id}", json=data)
+    
+    async def enable_entity(self, entity_id: str) -> Dict[str, Any]:
+        """Enable an entity"""
+        return await self.update_entity_registry(entity_id, disabled_by=None)
+    
+    async def disable_entity(self, entity_id: str) -> Dict[str, Any]:
+        """Disable an entity"""
+        return await self.update_entity_registry(entity_id, disabled_by="user")
 
 class SSESubscription:
     """Represents a single SSE subscription"""
@@ -1149,6 +1342,385 @@ async def handle_list_tools() -> List[Tool]:
                 },
                 "required": ["scene_data"]
             }
+        ),
+        # Area Management Tools
+        Tool(
+            name="get_areas",
+            description="Get list of all areas/zones in Home Assistant",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="create_area",
+            description="Create a new area/zone",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Name of the area to create"
+                    },
+                    "aliases": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional aliases for the area"
+                    }
+                },
+                "required": ["name"]
+            }
+        ),
+        Tool(
+            name="update_area",
+            description="Update an existing area",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "area_id": {
+                        "type": "string",
+                        "description": "ID of the area to update"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "New name for the area"
+                    },
+                    "aliases": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Updated aliases for the area"
+                    }
+                },
+                "required": ["area_id", "name"]
+            }
+        ),
+        Tool(
+            name="delete_area",
+            description="Delete an area/zone",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "area_id": {
+                        "type": "string",
+                        "description": "ID of the area to delete"
+                    }
+                },
+                "required": ["area_id"]
+            }
+        ),
+        # Device Management Tools
+        Tool(
+            name="get_devices",
+            description="Get list of all devices in Home Assistant",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="get_device",
+            description="Get information about a specific device",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "device_id": {
+                        "type": "string",
+                        "description": "ID of the device to get information for"
+                    }
+                },
+                "required": ["device_id"]
+            }
+        ),
+        Tool(
+            name="update_device",
+            description="Update device configuration (name, area assignment, etc.)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "device_id": {
+                        "type": "string",
+                        "description": "ID of the device to update"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "New name for the device"
+                    },
+                    "area_id": {
+                        "type": "string",
+                        "description": "Area ID to assign device to"
+                    },
+                    "disabled_by": {
+                        "type": "string",
+                        "description": "Disable device (set to 'user' to disable, null to enable)"
+                    }
+                },
+                "required": ["device_id"]
+            }
+        ),
+        Tool(
+            name="get_entities_by_area",
+            description="Get all entities in a specific area",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "area_id": {
+                        "type": "string",
+                        "description": "ID of the area to get entities for"
+                    }
+                },
+                "required": ["area_id"]
+            }
+        ),
+        # System Management Tools
+        Tool(
+            name="restart_homeassistant",
+            description="Restart Home Assistant system",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="stop_homeassistant",
+            description="Stop Home Assistant system",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="check_config_valid",
+            description="Check if Home Assistant configuration is valid",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="get_system_health",
+            description="Get system health information",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="get_supervisor_info",
+            description="Get Home Assistant supervisor information (if available)",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="get_system_info",
+            description="Get system/host information",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        # Integration Management Tools
+        Tool(
+            name="get_integrations",
+            description="Get list of all configured integrations",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="reload_integration",
+            description="Reload a specific integration",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "integration_domain": {
+                        "type": "string",
+                        "description": "Domain of the integration to reload (e.g., 'zwave_js', 'mqtt')"
+                    }
+                },
+                "required": ["integration_domain"]
+            }
+        ),
+        Tool(
+            name="disable_integration",
+            description="Disable an integration",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "config_entry_id": {
+                        "type": "string",
+                        "description": "Config entry ID of the integration to disable"
+                    }
+                },
+                "required": ["config_entry_id"]
+            }
+        ),
+        Tool(
+            name="enable_integration",
+            description="Enable a disabled integration",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "config_entry_id": {
+                        "type": "string",
+                        "description": "Config entry ID of the integration to enable"
+                    }
+                },
+                "required": ["config_entry_id"]
+            }
+        ),
+        Tool(
+            name="delete_integration",
+            description="Delete/remove an integration",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "config_entry_id": {
+                        "type": "string",
+                        "description": "Config entry ID of the integration to delete"
+                    }
+                },
+                "required": ["config_entry_id"]
+            }
+        ),
+        Tool(
+            name="get_integration_info",
+            description="Get detailed information about a specific integration",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "config_entry_id": {
+                        "type": "string",
+                        "description": "Config entry ID of the integration"
+                    }
+                },
+                "required": ["config_entry_id"]
+            }
+        ),
+        # Notification Services Tools
+        Tool(
+            name="send_notification",
+            description="Send a notification via Home Assistant notification services",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "message": {
+                        "type": "string",
+                        "description": "Notification message content"
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Optional notification title"
+                    },
+                    "target": {
+                        "type": "string",
+                        "description": "Target notification service (e.g., 'mobile_app_phone', 'persistent_notification')"
+                    },
+                    "data": {
+                        "type": "object",
+                        "description": "Additional notification data (optional)"
+                    }
+                },
+                "required": ["message"]
+            }
+        ),
+        Tool(
+            name="get_notification_services",
+            description="Get list of available notification services",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="dismiss_notification",
+            description="Dismiss a persistent notification",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "notification_id": {
+                        "type": "string",
+                        "description": "ID of the notification to dismiss"
+                    }
+                },
+                "required": ["notification_id"]
+            }
+        ),
+        # Entity Registry Management Tools
+        Tool(
+            name="get_entity_registry",
+            description="Get entity registry information for all entities",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="update_entity_registry",
+            description="Update entity registry entry (name, area, enabled/disabled status)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "entity_id": {
+                        "type": "string",
+                        "description": "Entity ID to update"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "New name for the entity"
+                    },
+                    "area_id": {
+                        "type": "string",
+                        "description": "Area ID to assign entity to"
+                    },
+                    "disabled_by": {
+                        "type": "string",
+                        "description": "Disable entity (set to 'user' to disable, null to enable)"
+                    }
+                },
+                "required": ["entity_id"]
+            }
+        ),
+        Tool(
+            name="enable_entity",
+            description="Enable a disabled entity",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "entity_id": {
+                        "type": "string",
+                        "description": "Entity ID to enable"
+                    }
+                },
+                "required": ["entity_id"]
+            }
+        ),
+        Tool(
+            name="disable_entity",
+            description="Disable an entity",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "entity_id": {
+                        "type": "string",
+                        "description": "Entity ID to disable"
+                    }
+                },
+                "required": ["entity_id"]
+            }
         )
     ]
 
@@ -1366,6 +1938,121 @@ async def handle_call_tool(name: str, arguments: Dict[str, Any]) -> List[TextCon
             elif name == "create_scene":
                 scene_data = arguments["scene_data"]
                 result = await client.create_scene(scene_data)
+                
+            # Area Management Tools
+            elif name == "get_areas":
+                result = await client.get_areas()
+                
+            elif name == "create_area":
+                name_arg = arguments["name"]
+                aliases = arguments.get("aliases")
+                result = await client.create_area(name_arg, aliases)
+                
+            elif name == "update_area":
+                area_id = arguments["area_id"]
+                name_arg = arguments["name"]
+                aliases = arguments.get("aliases")
+                result = await client.update_area(area_id, name_arg, aliases)
+                
+            elif name == "delete_area":
+                area_id = arguments["area_id"]
+                result = await client.delete_area(area_id)
+                
+            elif name == "get_entities_by_area":
+                area_id = arguments["area_id"]
+                result = await client.get_entities_by_area(area_id)
+                
+            # Device Management Tools
+            elif name == "get_devices":
+                result = await client.get_devices()
+                
+            elif name == "get_device":
+                device_id = arguments["device_id"]
+                result = await client.get_device(device_id)
+                
+            elif name == "update_device":
+                device_id = arguments["device_id"]
+                name_arg = arguments.get("name")
+                area_id = arguments.get("area_id")
+                disabled_by = arguments.get("disabled_by")
+                result = await client.update_device(device_id, name_arg, area_id, disabled_by)
+                
+            # System Management Tools
+            elif name == "restart_homeassistant":
+                result = await client.restart_homeassistant()
+                
+            elif name == "stop_homeassistant":
+                result = await client.stop_homeassistant()
+                
+            elif name == "check_config_valid":
+                result = await client.check_config_valid()
+                
+            elif name == "get_system_health":
+                result = await client.get_system_health()
+                
+            elif name == "get_supervisor_info":
+                result = await client.get_supervisor_info()
+                
+            elif name == "get_system_info":
+                result = await client.get_system_info()
+                
+            # Integration Management Tools
+            elif name == "get_integrations":
+                result = await client.get_integrations()
+                
+            elif name == "reload_integration":
+                integration_domain = arguments["integration_domain"]
+                result = await client.reload_integration(integration_domain)
+                
+            elif name == "disable_integration":
+                config_entry_id = arguments["config_entry_id"]
+                result = await client.disable_integration(config_entry_id)
+                
+            elif name == "enable_integration":
+                config_entry_id = arguments["config_entry_id"]
+                result = await client.enable_integration(config_entry_id)
+                
+            elif name == "delete_integration":
+                config_entry_id = arguments["config_entry_id"]
+                result = await client.delete_integration(config_entry_id)
+                
+            elif name == "get_integration_info":
+                config_entry_id = arguments["config_entry_id"]
+                result = await client.get_integration_info(config_entry_id)
+                
+            # Notification Services Tools
+            elif name == "send_notification":
+                message = arguments["message"]
+                title = arguments.get("title")
+                target = arguments.get("target")
+                data = arguments.get("data")
+                result = await client.send_notification(message, title, target, data)
+                
+            elif name == "get_notification_services":
+                result = await client.get_notification_services()
+                
+            elif name == "dismiss_notification":
+                notification_id = arguments["notification_id"]
+                result = await client.dismiss_notification(notification_id)
+                
+            # Entity Registry Management Tools
+            elif name == "get_entity_registry":
+                result = await client.get_entity_registry()
+                
+            elif name == "update_entity_registry":
+                entity_id = arguments["entity_id"]
+                name_arg = arguments.get("name")
+                disabled_by = arguments.get("disabled_by")
+                area_id = arguments.get("area_id")
+                result = await client.update_entity_registry(entity_id, name_arg, disabled_by, area_id)
+                
+            elif name == "enable_entity":
+                entity_id = arguments["entity_id"]
+                result = await client.enable_entity(entity_id)
+                
+            elif name == "disable_entity":
+                entity_id = arguments["entity_id"]
+                result = await client.disable_entity(entity_id)
                 
             else:
                 result = {"error": f"Unknown tool: {name}"}
