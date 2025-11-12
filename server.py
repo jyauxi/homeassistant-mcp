@@ -499,6 +499,188 @@ class HomeAssistantClient:
         """Disable an entity"""
         return await self.update_entity_registry(entity_id, disabled_by="user")
 
+    # Addon Management (Supervisor API via /api/hassio proxy)
+    # Note: These endpoints require an admin user's long-lived access token
+
+    async def get_addons(self) -> List[Dict[str, Any]]:
+        """Get list of all installed addons"""
+        return await self._request("GET", "/api/hassio/addons")
+
+    async def get_addon_info(self, addon_slug: str) -> Dict[str, Any]:
+        """Get detailed information about a specific addon"""
+        return await self._request("GET", f"/api/hassio/addons/{addon_slug}/info")
+
+    async def install_addon(self, addon_slug: str) -> Dict[str, Any]:
+        """Install an addon from the store"""
+        return await self._request("POST", f"/api/hassio/store/addons/{addon_slug}/install")
+
+    async def uninstall_addon(self, addon_slug: str) -> Dict[str, Any]:
+        """Uninstall an addon"""
+        return await self._request("POST", f"/api/hassio/addons/{addon_slug}/uninstall")
+
+    async def start_addon(self, addon_slug: str) -> Dict[str, Any]:
+        """Start an addon"""
+        return await self._request("POST", f"/api/hassio/addons/{addon_slug}/start")
+
+    async def stop_addon(self, addon_slug: str) -> Dict[str, Any]:
+        """Stop an addon"""
+        return await self._request("POST", f"/api/hassio/addons/{addon_slug}/stop")
+
+    async def restart_addon(self, addon_slug: str) -> Dict[str, Any]:
+        """Restart an addon"""
+        return await self._request("POST", f"/api/hassio/addons/{addon_slug}/restart")
+
+    async def update_addon(self, addon_slug: str) -> Dict[str, Any]:
+        """Update an addon to the latest version"""
+        return await self._request("POST", f"/api/hassio/addons/{addon_slug}/update")
+
+    async def rebuild_addon(self, addon_slug: str) -> Dict[str, Any]:
+        """Rebuild a local addon"""
+        return await self._request("POST", f"/api/hassio/addons/{addon_slug}/rebuild")
+
+    async def get_addon_options(self, addon_slug: str) -> Dict[str, Any]:
+        """Get addon configuration options"""
+        info = await self.get_addon_info(addon_slug)
+        return info.get("data", {}).get("options", {})
+
+    async def set_addon_options(self, addon_slug: str, options: Dict[str, Any]) -> Dict[str, Any]:
+        """Set addon configuration options"""
+        data = {"options": options}
+        return await self._request("POST", f"/api/hassio/addons/{addon_slug}/options", json=data)
+
+    async def get_addon_logs(self, addon_slug: str) -> str:
+        """Get addon logs"""
+        result = await self._request("GET", f"/api/hassio/addons/{addon_slug}/logs")
+        return result if isinstance(result, str) else str(result)
+
+    async def get_addon_stats(self, addon_slug: str) -> Dict[str, Any]:
+        """Get addon resource usage statistics"""
+        return await self._request("GET", f"/api/hassio/addons/{addon_slug}/stats")
+
+    async def get_addon_changelog(self, addon_slug: str) -> str:
+        """Get addon changelog"""
+        result = await self._request("GET", f"/api/hassio/addons/{addon_slug}/changelog")
+        return result if isinstance(result, str) else str(result)
+
+    async def get_addon_documentation(self, addon_slug: str) -> str:
+        """Get addon documentation"""
+        result = await self._request("GET", f"/api/hassio/addons/{addon_slug}/documentation")
+        return result if isinstance(result, str) else str(result)
+
+    # Addon Store
+    async def get_addon_store(self) -> Dict[str, Any]:
+        """Get list of available addons in the store"""
+        return await self._request("GET", "/api/hassio/store")
+
+    async def get_store_addon_info(self, addon_slug: str) -> Dict[str, Any]:
+        """Get information about an addon in the store"""
+        return await self._request("GET", f"/api/hassio/store/addons/{addon_slug}")
+
+    async def refresh_addon_store(self) -> Dict[str, Any]:
+        """Refresh the addon store repository list"""
+        return await self._request("POST", "/api/hassio/store/reload")
+
+    async def get_addon_repositories(self) -> List[Dict[str, Any]]:
+        """Get list of addon repositories"""
+        store_info = await self._request("GET", "/api/hassio/store")
+        return store_info.get("data", {}).get("repositories", [])
+
+    async def add_addon_repository(self, repository_url: str) -> Dict[str, Any]:
+        """Add a custom addon repository"""
+        data = {"repository": repository_url}
+        return await self._request("POST", "/api/hassio/store/repositories", json=data)
+
+    async def remove_addon_repository(self, repository_url: str) -> Dict[str, Any]:
+        """Remove a custom addon repository"""
+        data = {"repository": repository_url}
+        return await self._request("DELETE", "/api/hassio/store/repositories", json=data)
+
+    # Backup Management
+    async def get_backups(self) -> List[Dict[str, Any]]:
+        """Get list of all backups"""
+        result = await self._request("GET", "/api/hassio/backups")
+        return result.get("data", {}).get("backups", [])
+
+    async def get_backup_info(self, backup_slug: str) -> Dict[str, Any]:
+        """Get information about a specific backup"""
+        return await self._request("GET", f"/api/hassio/backups/{backup_slug}/info")
+
+    async def create_backup(self, name: Optional[str] = None, addons: Optional[List[str]] = None,
+                           folders: Optional[List[str]] = None, password: Optional[str] = None) -> Dict[str, Any]:
+        """Create a new backup"""
+        data = {}
+        if name:
+            data["name"] = name
+        if addons:
+            data["addons"] = addons
+        if folders:
+            data["folders"] = folders
+        if password:
+            data["password"] = password
+        return await self._request("POST", "/api/hassio/backups/new/full", json=data)
+
+    async def create_partial_backup(self, name: Optional[str] = None, addons: Optional[List[str]] = None,
+                                   folders: Optional[List[str]] = None, password: Optional[str] = None) -> Dict[str, Any]:
+        """Create a partial backup"""
+        data = {}
+        if name:
+            data["name"] = name
+        if addons:
+            data["addons"] = addons
+        if folders:
+            data["folders"] = folders
+        if password:
+            data["password"] = password
+        return await self._request("POST", "/api/hassio/backups/new/partial", json=data)
+
+    async def restore_backup(self, backup_slug: str, password: Optional[str] = None) -> Dict[str, Any]:
+        """Restore a full backup"""
+        data = {}
+        if password:
+            data["password"] = password
+        return await self._request("POST", f"/api/hassio/backups/{backup_slug}/restore/full", json=data)
+
+    async def restore_partial_backup(self, backup_slug: str, homeassistant: bool = False,
+                                    addons: Optional[List[str]] = None, folders: Optional[List[str]] = None,
+                                    password: Optional[str] = None) -> Dict[str, Any]:
+        """Restore a partial backup"""
+        data = {}
+        if homeassistant:
+            data["homeassistant"] = homeassistant
+        if addons:
+            data["addons"] = addons
+        if folders:
+            data["folders"] = folders
+        if password:
+            data["password"] = password
+        return await self._request("POST", f"/api/hassio/backups/{backup_slug}/restore/partial", json=data)
+
+    async def delete_backup(self, backup_slug: str) -> Dict[str, Any]:
+        """Delete a backup"""
+        return await self._request("DELETE", f"/api/hassio/backups/{backup_slug}")
+
+    # Additional Supervisor Info
+    async def get_supervisor_stats(self) -> Dict[str, Any]:
+        """Get supervisor resource usage statistics"""
+        return await self._request("GET", "/api/hassio/supervisor/stats")
+
+    async def get_supervisor_logs(self) -> str:
+        """Get supervisor logs"""
+        result = await self._request("GET", "/api/hassio/supervisor/logs")
+        return result if isinstance(result, str) else str(result)
+
+    async def get_host_info(self) -> Dict[str, Any]:
+        """Get detailed host information"""
+        return await self._request("GET", "/api/hassio/host/info")
+
+    async def reboot_host(self) -> Dict[str, Any]:
+        """Reboot the host system"""
+        return await self._request("POST", "/api/hassio/host/reboot")
+
+    async def shutdown_host(self) -> Dict[str, Any]:
+        """Shutdown the host system"""
+        return await self._request("POST", "/api/hassio/host/shutdown")
+
 class SSESubscription:
     """Represents a single SSE subscription"""
     
@@ -1721,6 +1903,476 @@ async def handle_list_tools() -> List[Tool]:
                 },
                 "required": ["entity_id"]
             }
+        ),
+        # Addon Management Tools (require admin token)
+        Tool(
+            name="get_addons",
+            description="Get list of all installed addons (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="get_addon_info",
+            description="Get detailed information about a specific addon (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "addon_slug": {
+                        "type": "string",
+                        "description": "Addon slug/ID (e.g., 'core_mosquitto', 'a0d7b954_vscode')"
+                    }
+                },
+                "required": ["addon_slug"]
+            }
+        ),
+        Tool(
+            name="install_addon",
+            description="Install an addon from the store (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "addon_slug": {
+                        "type": "string",
+                        "description": "Addon slug/ID from the store"
+                    }
+                },
+                "required": ["addon_slug"]
+            }
+        ),
+        Tool(
+            name="uninstall_addon",
+            description="Uninstall an addon (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "addon_slug": {
+                        "type": "string",
+                        "description": "Addon slug/ID to uninstall"
+                    }
+                },
+                "required": ["addon_slug"]
+            }
+        ),
+        Tool(
+            name="start_addon",
+            description="Start an addon (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "addon_slug": {
+                        "type": "string",
+                        "description": "Addon slug/ID to start"
+                    }
+                },
+                "required": ["addon_slug"]
+            }
+        ),
+        Tool(
+            name="stop_addon",
+            description="Stop an addon (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "addon_slug": {
+                        "type": "string",
+                        "description": "Addon slug/ID to stop"
+                    }
+                },
+                "required": ["addon_slug"]
+            }
+        ),
+        Tool(
+            name="restart_addon",
+            description="Restart an addon (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "addon_slug": {
+                        "type": "string",
+                        "description": "Addon slug/ID to restart"
+                    }
+                },
+                "required": ["addon_slug"]
+            }
+        ),
+        Tool(
+            name="update_addon",
+            description="Update an addon to the latest version (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "addon_slug": {
+                        "type": "string",
+                        "description": "Addon slug/ID to update"
+                    }
+                },
+                "required": ["addon_slug"]
+            }
+        ),
+        Tool(
+            name="rebuild_addon",
+            description="Rebuild a local addon (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "addon_slug": {
+                        "type": "string",
+                        "description": "Addon slug/ID to rebuild"
+                    }
+                },
+                "required": ["addon_slug"]
+            }
+        ),
+        Tool(
+            name="get_addon_options",
+            description="Get addon configuration options (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "addon_slug": {
+                        "type": "string",
+                        "description": "Addon slug/ID"
+                    }
+                },
+                "required": ["addon_slug"]
+            }
+        ),
+        Tool(
+            name="set_addon_options",
+            description="Set addon configuration options (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "addon_slug": {
+                        "type": "string",
+                        "description": "Addon slug/ID"
+                    },
+                    "options": {
+                        "type": "object",
+                        "description": "Configuration options to set"
+                    }
+                },
+                "required": ["addon_slug", "options"]
+            }
+        ),
+        Tool(
+            name="get_addon_logs",
+            description="Get addon logs (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "addon_slug": {
+                        "type": "string",
+                        "description": "Addon slug/ID"
+                    }
+                },
+                "required": ["addon_slug"]
+            }
+        ),
+        Tool(
+            name="get_addon_stats",
+            description="Get addon resource usage statistics (CPU, memory, network) (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "addon_slug": {
+                        "type": "string",
+                        "description": "Addon slug/ID"
+                    }
+                },
+                "required": ["addon_slug"]
+            }
+        ),
+        Tool(
+            name="get_addon_changelog",
+            description="Get addon changelog (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "addon_slug": {
+                        "type": "string",
+                        "description": "Addon slug/ID"
+                    }
+                },
+                "required": ["addon_slug"]
+            }
+        ),
+        Tool(
+            name="get_addon_documentation",
+            description="Get addon documentation (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "addon_slug": {
+                        "type": "string",
+                        "description": "Addon slug/ID"
+                    }
+                },
+                "required": ["addon_slug"]
+            }
+        ),
+        # Addon Store Tools
+        Tool(
+            name="get_addon_store",
+            description="Get list of available addons in the store (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="get_store_addon_info",
+            description="Get information about an addon in the store (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "addon_slug": {
+                        "type": "string",
+                        "description": "Addon slug/ID in the store"
+                    }
+                },
+                "required": ["addon_slug"]
+            }
+        ),
+        Tool(
+            name="refresh_addon_store",
+            description="Refresh the addon store repository list (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="get_addon_repositories",
+            description="Get list of addon repositories (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="add_addon_repository",
+            description="Add a custom addon repository (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "repository_url": {
+                        "type": "string",
+                        "description": "URL of the repository to add"
+                    }
+                },
+                "required": ["repository_url"]
+            }
+        ),
+        Tool(
+            name="remove_addon_repository",
+            description="Remove a custom addon repository (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "repository_url": {
+                        "type": "string",
+                        "description": "URL of the repository to remove"
+                    }
+                },
+                "required": ["repository_url"]
+            }
+        ),
+        # Backup Management Tools
+        Tool(
+            name="get_backups",
+            description="Get list of all backups (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="get_backup_info",
+            description="Get information about a specific backup (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "backup_slug": {
+                        "type": "string",
+                        "description": "Backup slug/ID"
+                    }
+                },
+                "required": ["backup_slug"]
+            }
+        ),
+        Tool(
+            name="create_backup",
+            description="Create a new full backup (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Backup name (optional)"
+                    },
+                    "addons": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "List of addon slugs to include (optional, default: all)"
+                    },
+                    "folders": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "List of folders to include (optional, default: all)"
+                    },
+                    "password": {
+                        "type": "string",
+                        "description": "Encryption password (optional)"
+                    }
+                },
+                "required": []
+            }
+        ),
+        Tool(
+            name="create_partial_backup",
+            description="Create a new partial backup (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Backup name (optional)"
+                    },
+                    "addons": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "List of addon slugs to include"
+                    },
+                    "folders": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "List of folders to include"
+                    },
+                    "password": {
+                        "type": "string",
+                        "description": "Encryption password (optional)"
+                    }
+                },
+                "required": []
+            }
+        ),
+        Tool(
+            name="restore_backup",
+            description="Restore a full backup (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "backup_slug": {
+                        "type": "string",
+                        "description": "Backup slug/ID to restore"
+                    },
+                    "password": {
+                        "type": "string",
+                        "description": "Decryption password (if backup is encrypted)"
+                    }
+                },
+                "required": ["backup_slug"]
+            }
+        ),
+        Tool(
+            name="restore_partial_backup",
+            description="Restore a partial backup (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "backup_slug": {
+                        "type": "string",
+                        "description": "Backup slug/ID to restore"
+                    },
+                    "homeassistant": {
+                        "type": "boolean",
+                        "description": "Restore Home Assistant configuration"
+                    },
+                    "addons": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "List of addon slugs to restore"
+                    },
+                    "folders": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "List of folders to restore"
+                    },
+                    "password": {
+                        "type": "string",
+                        "description": "Decryption password (if backup is encrypted)"
+                    }
+                },
+                "required": ["backup_slug"]
+            }
+        ),
+        Tool(
+            name="delete_backup",
+            description="Delete a backup (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "backup_slug": {
+                        "type": "string",
+                        "description": "Backup slug/ID to delete"
+                    }
+                },
+                "required": ["backup_slug"]
+            }
+        ),
+        # Additional Supervisor Tools
+        Tool(
+            name="get_supervisor_stats",
+            description="Get supervisor resource usage statistics (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="get_supervisor_logs",
+            description="Get supervisor logs (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="get_host_info",
+            description="Get detailed host system information (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="reboot_host",
+            description="Reboot the host system (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        ),
+        Tool(
+            name="shutdown_host",
+            description="Shutdown the host system (requires admin token)",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
         )
     ]
 
@@ -2053,7 +2705,145 @@ async def handle_call_tool(name: str, arguments: Dict[str, Any]) -> List[TextCon
             elif name == "disable_entity":
                 entity_id = arguments["entity_id"]
                 result = await client.disable_entity(entity_id)
-                
+
+            # Addon Management Tools
+            elif name == "get_addons":
+                result = await client.get_addons()
+
+            elif name == "get_addon_info":
+                addon_slug = arguments["addon_slug"]
+                result = await client.get_addon_info(addon_slug)
+
+            elif name == "install_addon":
+                addon_slug = arguments["addon_slug"]
+                result = await client.install_addon(addon_slug)
+
+            elif name == "uninstall_addon":
+                addon_slug = arguments["addon_slug"]
+                result = await client.uninstall_addon(addon_slug)
+
+            elif name == "start_addon":
+                addon_slug = arguments["addon_slug"]
+                result = await client.start_addon(addon_slug)
+
+            elif name == "stop_addon":
+                addon_slug = arguments["addon_slug"]
+                result = await client.stop_addon(addon_slug)
+
+            elif name == "restart_addon":
+                addon_slug = arguments["addon_slug"]
+                result = await client.restart_addon(addon_slug)
+
+            elif name == "update_addon":
+                addon_slug = arguments["addon_slug"]
+                result = await client.update_addon(addon_slug)
+
+            elif name == "rebuild_addon":
+                addon_slug = arguments["addon_slug"]
+                result = await client.rebuild_addon(addon_slug)
+
+            elif name == "get_addon_options":
+                addon_slug = arguments["addon_slug"]
+                result = await client.get_addon_options(addon_slug)
+
+            elif name == "set_addon_options":
+                addon_slug = arguments["addon_slug"]
+                options = arguments["options"]
+                result = await client.set_addon_options(addon_slug, options)
+
+            elif name == "get_addon_logs":
+                addon_slug = arguments["addon_slug"]
+                result = await client.get_addon_logs(addon_slug)
+
+            elif name == "get_addon_stats":
+                addon_slug = arguments["addon_slug"]
+                result = await client.get_addon_stats(addon_slug)
+
+            elif name == "get_addon_changelog":
+                addon_slug = arguments["addon_slug"]
+                result = await client.get_addon_changelog(addon_slug)
+
+            elif name == "get_addon_documentation":
+                addon_slug = arguments["addon_slug"]
+                result = await client.get_addon_documentation(addon_slug)
+
+            # Addon Store Tools
+            elif name == "get_addon_store":
+                result = await client.get_addon_store()
+
+            elif name == "get_store_addon_info":
+                addon_slug = arguments["addon_slug"]
+                result = await client.get_store_addon_info(addon_slug)
+
+            elif name == "refresh_addon_store":
+                result = await client.refresh_addon_store()
+
+            elif name == "get_addon_repositories":
+                result = await client.get_addon_repositories()
+
+            elif name == "add_addon_repository":
+                repository_url = arguments["repository_url"]
+                result = await client.add_addon_repository(repository_url)
+
+            elif name == "remove_addon_repository":
+                repository_url = arguments["repository_url"]
+                result = await client.remove_addon_repository(repository_url)
+
+            # Backup Management Tools
+            elif name == "get_backups":
+                result = await client.get_backups()
+
+            elif name == "get_backup_info":
+                backup_slug = arguments["backup_slug"]
+                result = await client.get_backup_info(backup_slug)
+
+            elif name == "create_backup":
+                name_arg = arguments.get("name")
+                addons = arguments.get("addons")
+                folders = arguments.get("folders")
+                password = arguments.get("password")
+                result = await client.create_backup(name_arg, addons, folders, password)
+
+            elif name == "create_partial_backup":
+                name_arg = arguments.get("name")
+                addons = arguments.get("addons")
+                folders = arguments.get("folders")
+                password = arguments.get("password")
+                result = await client.create_partial_backup(name_arg, addons, folders, password)
+
+            elif name == "restore_backup":
+                backup_slug = arguments["backup_slug"]
+                password = arguments.get("password")
+                result = await client.restore_backup(backup_slug, password)
+
+            elif name == "restore_partial_backup":
+                backup_slug = arguments["backup_slug"]
+                homeassistant = arguments.get("homeassistant", False)
+                addons = arguments.get("addons")
+                folders = arguments.get("folders")
+                password = arguments.get("password")
+                result = await client.restore_partial_backup(backup_slug, homeassistant, addons, folders, password)
+
+            elif name == "delete_backup":
+                backup_slug = arguments["backup_slug"]
+                result = await client.delete_backup(backup_slug)
+
+            # Additional Supervisor Tools
+            elif name == "get_supervisor_stats":
+                result = await client.get_supervisor_stats()
+
+            elif name == "get_supervisor_logs":
+                result = await client.get_supervisor_logs()
+
+            elif name == "get_host_info":
+                result = await client.get_host_info()
+
+            elif name == "reboot_host":
+                result = await client.reboot_host()
+
+            elif name == "shutdown_host":
+                result = await client.shutdown_host()
+
             else:
                 result = {"error": f"Unknown tool: {name}"}
         

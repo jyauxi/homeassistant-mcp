@@ -1,10 +1,10 @@
 # Home Assistant MCP Server
 
-A comprehensive Model Context Protocol (MCP) server for integrating with Home Assistant. This server provides **60 tools** and resources to interact with your Home Assistant instance via the REST API, enabling full smart home management and automation.
+A comprehensive Model Context Protocol (MCP) server for integrating with Home Assistant. This server provides **93 tools** and resources to interact with your Home Assistant instance via the REST API and Supervisor API, enabling full smart home management, automation, and addon development.
 
 ## 🚀 Features Overview
 
-**60 Total Tools** across **9 Major Categories** for comprehensive Home Assistant management:
+**93 Total Tools** across **13 Major Categories** for comprehensive Home Assistant management:
 
 ### 🔧 **Core Operations** (13 tools)
 - **Entity State Management**: Get, set, update, and delete entity states
@@ -57,6 +57,30 @@ A comprehensive Model Context Protocol (MCP) server for integrating with Home As
 - **Intent Processing**: Handle Home Assistant voice/text intents
 - **Real-time Events**: Subscribe to live Home Assistant events via SSE
 
+### 🔌 **Addon Management** (15 tools)
+- **Addon Lifecycle**: Install, uninstall, start, stop, restart addons
+- **Addon Configuration**: Get and set addon options
+- **Addon Monitoring**: View logs, stats, changelog, and documentation
+- **Development Support**: Rebuild local addons, update to latest versions
+- **Full Control**: Complete addon development workflow support
+
+### 🏪 **Addon Store & Repositories** (6 tools)
+- **Store Browsing**: List and search available addons
+- **Repository Management**: Add and remove custom addon repositories
+- **Store Updates**: Refresh addon store to see latest versions
+- **Addon Discovery**: Get detailed information about store addons
+
+### 💾 **Backup Management** (7 tools)
+- **Backup Operations**: Create full and partial backups
+- **Restore Functionality**: Restore full or partial backups
+- **Backup Management**: List, view info, and delete backups
+- **Encryption Support**: Password-protect and restore encrypted backups
+
+### 🖥️ **Advanced Supervisor Tools** (4 tools)
+- **Supervisor Monitoring**: Get supervisor stats and logs
+- **Host Control**: Detailed host info, reboot, and shutdown
+- **System Management**: Full control over HA OS/Supervised installations
+
 ## Installation
 
 1. Clone this repository:
@@ -88,6 +112,28 @@ cp .env.example .env
 ```bash
 python tests/test_connection.py
 ```
+
+## 🔐 Authentication & Permissions
+
+### Admin Token Requirement
+
+**IMPORTANT**: Addon management, backup operations, and advanced supervisor tools require a **long-lived access token from an admin user account**.
+
+#### How to create an admin token:
+
+1. Log into your Home Assistant web interface with an **admin account**
+2. Click on your username in the bottom left → **Profile**
+3. Scroll down to **"Long-lived access tokens"**
+4. Click **"Create Token"**
+5. Give it a name (e.g., "MCP Server Admin Token")
+6. Copy the token and add it to your `.env` file as `HA_TOKEN`
+
+#### Permission Levels:
+
+- **Admin Token Required** (🔒): Addon management, backups, supervisor operations, host control
+- **Regular Token Works** (✓): Entity states, services, automations, integrations, notifications
+
+If you try to use addon/backup tools without an admin token, you'll receive a `403 Forbidden` error.
 
 ## Usage with MCP Clients
 
@@ -235,6 +281,59 @@ Get historical data for specific entities.
 }
 ```
 
+#### Addon Management (requires admin token)
+```json
+{
+  "tool": "get_addons",
+  "arguments": {}
+}
+```
+
+#### Install Addon (requires admin token)
+```json
+{
+  "tool": "install_addon",
+  "arguments": {
+    "addon_slug": "core_mosquitto"
+  }
+}
+```
+
+#### Configure Addon Options (requires admin token)
+```json
+{
+  "tool": "set_addon_options",
+  "arguments": {
+    "addon_slug": "a0d7b954_vscode",
+    "options": {
+      "port": 8443,
+      "ssl": true
+    }
+  }
+}
+```
+
+#### Get Addon Logs (requires admin token)
+```json
+{
+  "tool": "get_addon_logs",
+  "arguments": {
+    "addon_slug": "core_mosquitto"
+  }
+}
+```
+
+#### Backup Management (requires admin token)
+```json
+{
+  "tool": "create_backup",
+  "arguments": {
+    "name": "Pre-Update Backup",
+    "password": "your-secure-password"
+  }
+}
+```
+
 ## Testing
 
 The server includes comprehensive test suites:
@@ -255,10 +354,10 @@ python tests/test_connection.py
 ```
 
 ### Test Results
-- ✅ **60/60 tools** properly defined
+- ✅ **93/93 tools** properly defined
 - ✅ **All schemas** validated
 - ✅ **All tool handlers** working correctly
-- ✅ **100% test coverage** for new features
+- ✅ **Comprehensive coverage** for core features and addon management
 
 ## Available Resources
 
